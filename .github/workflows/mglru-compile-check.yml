@@ -1,0 +1,28 @@
+name: MGLRU compile check (sdm660 mm objects only)
+on:
+  push:
+    branches: [lawrun_boot]
+jobs:
+  compile:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 1 }
+      - name: Toolchains
+        run: |
+          sudo mkdir -p /home/negrroo/Kernel && sudo chown -R $USER /home/negrroo
+          git clone -q --depth 1 https://github.com/negrroo/KernelSU-Next -b next /home/negrroo/Kernel/KernelSU
+          sudo apt-get update -q && sudo apt-get install -y -q bc bison flex libssl-dev libelf-dev ccache python2 || sudo apt-get install -y -q bc bison flex libssl-dev libelf-dev ccache
+          git clone -q --depth 1 -b 11.0 https://github.com/crdroidandroid/android_prebuilts_clang_host_linux-x86_clang-7211189 /opt/clang
+          git clone -q --depth 1 -b lineage-18.1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git /opt/gcc
+          git clone -q --depth 1 -b lineage-18.1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9 /opt/gcc32
+      - name: Configure and compile the mm files MGLRU touches
+        run: |
+          rm -f drivers/kernelsu && ln -s /home/negrroo/Kernel/KernelSU/kernel drivers/kernelsu
+          export PATH="/opt/clang/bin:/opt/gcc/bin:/opt/gcc32/bin:$PATH"
+          export ARCH=arm64 SUBARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi-
+          make O=kout LawRun_defconfig
+          grep -E "CONFIG_LRU_GEN" kout/.config
+          make O=kout -j4 prepare 2>&1 | tail -5
+          grep -E "LRU_GEN_WIDTH|LRU_REFS_WIDTH|NR_PAGEFLAGS" kout/include/generated/bounds.h
+          make O=kout -j4 mm/vmscan.o mm/swap.o mm/workingset.o mm/memory.o mm/mmzone.o mm/filemap.o 2>&1 | tail -80
