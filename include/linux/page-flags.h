@@ -359,9 +359,10 @@ TESTPAGEFLAG(Young, young, PF_ANY)
 SETPAGEFLAG(Young, young, PF_ANY)
 TESTCLEARFLAG(Young, young, PF_ANY)
 PAGEFLAG(Idle, idle, PF_ANY)
+#endif
+
 PAGEFLAG(Workingset, workingset, PF_ANY)
 TESTCLEARFLAG(Workingset, workingset, PF_ANY)
-#endif
 
 /*
  * On an anonymous page mapped into a user virtual memory area,
