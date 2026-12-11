@@ -101,6 +101,8 @@ struct scan_control {
 	unsigned int compaction_ready:1;
 
 #ifdef CONFIG_LRU_GEN
+	/* highest zone to scan, set by shrink_zones() for lru_gen */
+	int reclaim_idx;
 	/* help make better choices when multiple memcgs are available */
 	unsigned int memcgs_need_aging:1;
 	unsigned int memcgs_need_swapping:1;
@@ -2751,7 +2753,7 @@ static bool try_to_inc_max_seq(struct lruvec *lruvec, unsigned long max_seq,
 	 */
 	success = inc_max_seq(lruvec, max_seq);
 	if (success)
-		wakeup_flusher_threads(0, WB_REASON_VMSCAN);
+		wakeup_flusher_threads(0, WB_REASON_TRY_TO_FREE_PAGES);
 
 	return success || max_seq < READ_ONCE(lruvec->lrugen.max_seq);
 }
@@ -3038,19 +3040,19 @@ static int scan_pages(struct lruvec *lruvec, struct scan_control *sc,
 				break;
 		}
 
-		if (skipped) {
+		if (skipped)
 			list_splice(&moved, head);
-			__count_zone_vm_events(PGSCAN_SKIP, zone, skipped);
-		}
 
 		if (!remaining || isolated >= MIN_LRU_BATCH)
 			break;
 	}
 
-	item = current_is_kswapd() ? PGSCAN_KSWAPD : PGSCAN_DIRECT;
 	if (global_reclaim(sc)) {
-		__count_vm_events(item, isolated);
-		__count_vm_events(PGREFILL, sorted);
+		if (current_is_kswapd())
+			__count_zone_vm_events(PGSCAN_KSWAPD, lruvec_zone(lruvec), isolated);
+		else
+			__count_zone_vm_events(PGSCAN_DIRECT, lruvec_zone(lruvec), isolated);
+		__count_zone_vm_events(PGREFILL, lruvec_zone(lruvec), sorted);
 	}
 
 	/*
@@ -3161,7 +3163,6 @@ static int evict_pages(struct lruvec *lruvec, struct scan_control *sc, int swapp
 	int reclaimed;
 	LIST_HEAD(list);
 	struct page *page;
-	enum vm_event_item item;
 	struct zone *lrzone = lruvec_zone(lruvec);
 	unsigned long nr_dirty = 0, nr_unqueued_dirty = 0, nr_congested = 0;
 	unsigned long nr_writeback = 0, nr_immediate = 0;
@@ -3201,9 +3202,12 @@ static int evict_pages(struct lruvec *lruvec, struct scan_control *sc, int swapp
 
 	putback_inactive_pages(lruvec, &list);
 
-	item = current_is_kswapd() ? PGSTEAL_KSWAPD : PGSTEAL_DIRECT;
-	if (global_reclaim(sc))
-		__count_vm_events(item, reclaimed);
+	if (global_reclaim(sc)) {
+		if (current_is_kswapd())
+			__count_zone_vm_events(PGSTEAL_KSWAPD, lruvec_zone(lruvec), reclaimed);
+		else
+			__count_zone_vm_events(PGSTEAL_DIRECT, lruvec_zone(lruvec), reclaimed);
+	}
 
 	spin_unlock_irq(&lrzone->lru_lock);
 
@@ -4034,6 +4038,7 @@ static bool shrink_zones(struct zonelist *zonelist, struct scan_control *sc)
 			/* need some check for avoid more shrink_zone() */
 		}
 
+		sc->reclaim_idx = classzone_idx;
 		if (shrink_zone(zone, sc, zone_idx(zone) == classzone_idx))
 			reclaimable = true;
 
@@ -4553,6 +4558,7 @@ static bool kswapd_shrink_zone(struct zone *zone,
 						balance_gap, classzone_idx))
 		return true;
 
+	sc->reclaim_idx = classzone_idx;
 	shrink_zone(zone, sc, zone_idx(zone) == classzone_idx);
 	shrink_slab_lmk(sc->gfp_mask, zone_to_nid(zone), NULL,
 			sc->nr_scanned, lru_pages);

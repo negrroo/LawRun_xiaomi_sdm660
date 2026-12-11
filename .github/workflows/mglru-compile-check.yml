@@ -21,6 +21,7 @@ jobs:
           rm -f drivers/kernelsu && ln -s /home/negrroo/Kernel/KernelSU/kernel drivers/kernelsu
           export PATH="/opt/clang/bin:/opt/gcc/bin:/opt/gcc32/bin:$PATH"
           export ARCH=arm64 SUBARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi-
+          set -o pipefail
           make O=kout LawRun_defconfig
           grep -E "CONFIG_LRU_GEN" kout/.config
           make O=kout -j4 prepare 2>&1 | tail -5
