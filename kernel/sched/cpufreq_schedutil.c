@@ -58,6 +58,8 @@ struct sugov_policy {
 	struct kthread_worker worker;
 	struct task_struct *thread;
 	bool work_in_progress;
+	bool shared_policy;
+	unsigned int queued_freq; /* Shared slow path, under update_lock. */
 
 	bool need_freq_update;
 };
@@ -143,6 +145,14 @@ static void sugov_update_commit(struct sugov_policy *sg_policy, u64 time,
 
 		policy->cur = next_freq;
 		trace_cpu_frequency(next_freq, smp_processor_id());
+	} else if (sg_policy->shared_policy) {
+		/* Keep the last committed target separate from cache invalidation. */
+		lockdep_assert_held(&sg_policy->update_lock);
+		sg_policy->queued_freq = next_freq;
+		if (!sg_policy->work_in_progress) {
+			sg_policy->work_in_progress = true;
+			irq_work_queue(&sg_policy->irq_work);
+		}
 	} else if (!sg_policy->work_in_progress) {
 		sg_policy->work_in_progress = true;
 		irq_work_queue(&sg_policy->irq_work);
@@ -402,7 +412,9 @@ static void sugov_work(struct kthread_work *work)
 	 * request will be proceed before the sugov thread sleeps.
 	 */
 	raw_spin_lock_irqsave(&sg_policy->update_lock, flags);
-	freq = sg_policy->next_freq;
+	/* Shared slow-path cache invalidation never overwrites this target. */
+	freq = sg_policy->shared_policy ? sg_policy->queued_freq :
+		sg_policy->next_freq;
 	sg_policy->work_in_progress = false;
 	raw_spin_unlock_irqrestore(&sg_policy->update_lock, flags);
 
@@ -783,6 +795,7 @@ static int sugov_start(struct cpufreq_policy *policy)
 	sg_policy->down_rate_delay_ns =
 		sg_policy->tunables->down_rate_limit_us * NSEC_PER_USEC;
 	update_min_rate_limit_us(sg_policy);
+	sg_policy->shared_policy = policy_is_shared(policy);
 	sg_policy->last_freq_update_time = 0;
 	sg_policy->next_freq = UINT_MAX;
 	sg_policy->work_in_progress = false;
@@ -797,7 +810,7 @@ static int sugov_start(struct cpufreq_policy *policy)
 		sg_cpu->flags = SCHED_CPUFREQ_DL;
 		sg_cpu->iowait_boost_max = policy->cpuinfo.max_freq;
 		cpufreq_add_update_util_hook(cpu, &sg_cpu->update_util,
-					     policy_is_shared(policy) ?
+					     sg_policy->shared_policy ?
 							sugov_update_shared :
 							sugov_update_single);
 	}
