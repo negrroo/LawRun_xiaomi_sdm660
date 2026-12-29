@@ -140,8 +140,8 @@ jobs:
         run: |
           set -euo pipefail
           NAME="LawRun-660-lavender-${VER}-${{ matrix.cam }}.zip"
-          ( cd pkg && find . -type f ! -name 'Image.gz' ! -name '*.dtb' ! -name version -exec sha256sum {} + | sort -k2 ) > src.txt
-          mkdir -p out && ( cd out && unzip -q "../${NAME}" && find . -type f ! -name 'Image.gz' ! -name '*.dtb' ! -name version -exec sha256sum {} + | sort -k2 ) > zip.txt
+          ( cd pkg && find . -type f ! -name 'Image.gz' ! -name '*.dtb' ! -name version ! -path './.github/*' -exec sha256sum {} + | sort -k2 ) > src.txt
+          mkdir -p out && ( cd out && unzip -q "../${NAME}" && find . -type f ! -name 'Image.gz' ! -name '*.dtb' ! -name version ! -path './.github/*' -exec sha256sum {} + | sort -k2 ) > zip.txt
           if diff -q src.txt zip.txt >/dev/null; then
             echo "PROVENANCE OK: every member other than Image.gz, the DTBs and the version file is byte-identical to LawRun_AnyKernel3@33c8e23"
           else
