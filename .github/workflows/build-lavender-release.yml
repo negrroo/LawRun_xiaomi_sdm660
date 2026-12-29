@@ -94,7 +94,7 @@ jobs:
           name: dtb-${{ matrix.code }}
           path: dtbout
   package:
-    needs: [kernel , dtbs]
+    needs: [kernel, dtbs]
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
@@ -103,32 +103,57 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: { path: art }
-      - name: Package into his installer
+      - name: Package from installer source, never from an old ZIP
+        env:
+          INSTALLER_TOKEN: ${{ secrets.LAWRUN_INSTALLER_TOKEN }}
+          INSTALLER_SHA: 33c8e23f175d8eb0b09bbf8281ef1d1f1e60df74
         run: |
-          python3 - <<'PY'
-          import json, urllib.request
-          d = json.load(urllib.request.urlopen("https://api.kde-look.org/ocs/v1/content/data/2037603?format=json"))["data"][0]
-          for i in range(1, 80):
-              if d.get("downloadname%d" % i) == "LawRun-660-lavender-21.5-OLDCAM.zip":
-                  open("template_url.txt", "w").write(d["downloadlink%d" % i]); break
-          PY
-          curl -sL -o template.zip "$(cat template_url.txt)"
-          mkdir pkg && cd pkg && unzip -q ../template.zip
-          cp ../art/kernel-${{ matrix.cam }}-Latest/Image.gz-${{ matrix.cam }}-Latest LawRun-Kernel/kernel/Latest/Image.gz
-          cp ../art/kernel-${{ matrix.cam }}-Old/Image.gz-${{ matrix.cam }}-Old LawRun-Kernel/kernel/Old/Image.gz
-          for c in ../art/dtb-*/*; do code=$(basename $c); rm -f LawRun-Kernel/kernel/Specific/$code/*.dtb; cp $c/*.dtb LawRun-Kernel/kernel/Specific/$code/; done
-          echo "v${VER} | Uv-Build | Universal | 2026-12-01" > version
-          NAME=LawRun-660-lavender-${VER}-${{ matrix.cam }}.zip
-          zip -qr9 ../$NAME . -x '.git*'
-          cd ..
-          unzip -Z1 template.zip | sort > a.txt; unzip -Z1 $NAME | sort > b.txt
-          echo "== file list diff template(<) vs new(>)"; diff a.txt b.txt && echo IDENTICAL_LAYOUT
-          echo "== device folders"; ls pkg/LawRun-Kernel/Check
-          ls -la $NAME
-          md5sum $NAME
-          mkdir out && mv $NAME out/
+          set -euo pipefail
+          NAME="LawRun-660-lavender-${VER}-${{ matrix.cam }}.zip"
+          if [ -z "${INSTALLER_TOKEN}" ]; then
+            echo "::error::secrets.LAWRUN_INSTALLER_TOKEN is not set. Packaging from installer source cannot run, and there is no fallback to an old ZIP."
+            exit 1
+          fi
+          git clone -q "https://x-access-token:${INSTALLER_TOKEN}@github.com/negrroo/LawRun_AnyKernel3.git" pkg
+          git -C pkg checkout -q "${INSTALLER_SHA}"
+          test "$(git -C pkg rev-parse HEAD)" = "${INSTALLER_SHA}"
+          rm -rf pkg/.git
+          echo "installer source: LawRun_AnyKernel3@${INSTALLER_SHA}"
+          # the marker the installer reads to pick the device branch
+          mkdir -p pkg/LawRun-Kernel/Check/lavender
+          # fresh kernel, both slots from this build
+          cp "art/kernel-${{ matrix.cam }}-Latest/Image.gz-${{ matrix.cam }}-Latest" pkg/LawRun-Kernel/kernel/Latest/Image.gz
+          cp "art/kernel-${{ matrix.cam }}-Old/Image.gz-${{ matrix.cam }}-Old" pkg/LawRun-Kernel/kernel/Old/Image.gz
+          # fresh DTBs, one folder per option code
+          for c in art/dtb-*/*; do
+            code=$(basename "$c")
+            mkdir -p "pkg/LawRun-Kernel/kernel/Specific/$code"
+            rm -f "pkg/LawRun-Kernel/kernel/Specific/$code"/*.dtb
+            cp "$c"/*.dtb "pkg/LawRun-Kernel/kernel/Specific/$code"/
+          done
+          printf 'v%s | Uv-Build | Universal | 2027-01-04' "${VER}" > pkg/version
+          ( cd pkg && zip -qr9 "../${NAME}" . -x '.git*' )
+          ls -l "${NAME}"
+          md5sum "${NAME}"
+          sha256sum "${NAME}"
+      - name: Prove nothing came from an old ZIP
+        run: |
+          set -euo pipefail
+          NAME="LawRun-660-lavender-${VER}-${{ matrix.cam }}.zip"
+          ( cd pkg && find . -type f ! -name 'Image.gz' ! -name '*.dtb' ! -name version -exec sha256sum {} + | sort -k2 ) > src.txt
+          mkdir -p out && ( cd out && unzip -q "../${NAME}" && find . -type f ! -name 'Image.gz' ! -name '*.dtb' ! -name version -exec sha256sum {} + | sort -k2 ) > zip.txt
+          if diff -q src.txt zip.txt >/dev/null; then
+            echo "PROVENANCE OK: every member other than Image.gz, the DTBs and the version file is byte-identical to LawRun_AnyKernel3@33c8e23"
+          else
+            echo "::error::provenance mismatch, the ZIP carries files that are not in the installer source"
+            diff src.txt zip.txt | head -40
+            exit 1
+          fi
+          echo "== members by area"; unzip -Z1 "${NAME}" | cut -d/ -f1-2 | sort | uniq -c | sort -rn | head
+          echo "== device markers"; ls pkg/LawRun-Kernel/Check
+          mkdir -p dist && mv "${NAME}" dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: LawRun-660-lavender-22.0-${{ matrix.cam }}
-          path: out/
+          name: LawRun-660-lavender-${{ matrix.cam }}
+          path: dist/
           compression-level: 0
