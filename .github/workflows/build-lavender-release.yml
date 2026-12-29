@@ -5,7 +5,7 @@ on:
     branches: [next-4.4-st79-donors]
     paths: ['.github/workflows/build-lavender-release.yml']
 env:
-  VER: '22.0'
+  VER: '23.0'
   REPO: LawRun_xiaomi_sdm660
 jobs:
   kernel:
@@ -129,6 +129,6 @@ jobs:
           mkdir out && mv $NAME out/
       - uses: actions/upload-artifact@v4
         with:
-          name: LawRun-660-lavender-22.0-${{ matrix.cam }}
+          name: LawRun-660-lavender-23.0-${{ matrix.cam }}
           path: out/
           compression-level: 0
